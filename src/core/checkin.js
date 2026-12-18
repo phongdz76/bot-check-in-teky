@@ -37,12 +37,19 @@ async function checkinSession(session) {
 
   // Gọi trực tiếp fetch để dễ đọc statusCode 400
   try {
-    const res = await fetch(`${API_BASE}/class_sessions/${session.session_id}/checkin`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${TOKEN}` },
-    });
-    const text = await res.text();
-    const json = JSON.parse(text);
+    // Server TutorO trả 404 "Dữ liệu không tồn tại" nếu gọi hơi sớm so với cửa sổ check-in
+    // → thử lại tối đa 6 lần, cách nhau 20s
+    let res, json;
+    for (let attempt = 1; attempt <= 6; attempt++) {
+      res = await fetch(`${API_BASE}/class_sessions/${session.session_id}/checkin`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${TOKEN}` },
+      });
+      json = JSON.parse(await res.text());
+      if (res.status !== 404 || attempt === 6) break;
+      console.log(`   [RETRY] 404 (${attempt}/6), thu lai sau 20s...`);
+      await sleep(20000);
+    }
 
     // Thành công (200)
     if (res.ok && json.message?.status_code === 200) {
@@ -263,7 +270,10 @@ async function waitAndCheckin(session) {
   const waitMinutes = checkinTime - currentMinutes;
   console.log(`   [CHO] Cho ${waitMinutes} phut den ${checkinTimeStr} de check-in...`);
 
-  await sleep(waitMinutes * 60000); // Đợi đến đúng phút
+  // Tính theo giây để không bị bắn sớm vài chục giây
+  const nowD = new Date();
+  const waitMs = waitMinutes * 60000 - nowD.getSeconds() * 1000 - nowD.getMilliseconds() + 3000;
+  await sleep(Math.max(waitMs, 0));
   console.log(`\n[CHECKIN] DA DEN GIO CHECK-IN!`);
   const checkedIn = await checkinSession(session);
   return { checkedIn, evalPromise: checkedIn ? scheduleEval() : null };
